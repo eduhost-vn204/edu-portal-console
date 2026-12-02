@@ -3846,11 +3846,6 @@ function searchPublicProfiles(e) {
   if (query.length < 3 && digits.length < 4) return jsonOut({ ok: true, data: [] });
   const sheet = getOrCreate('TaiKhoan', ['sdt','hoten','lop','matkhau','ngayDK','lpTotal','diemGame','loaiTK','trialExpiry']);
   const rows = sheet.getDataRange().getValues();
-  let requesterExists = false;
-  for (let i = 1; i < rows.length; i++) {
-    if (sameTaiKhoan(rows[i][0], requester)) { requesterExists = true; break; }
-  }
-  if (!requesterExists) return jsonOut({ ok: false, msg: 'Tai khoan chua dang nhap hoac khong con ton tai.' });
   const result = [];
   for (let i = 1; i < rows.length && result.length < 20; i++) {
     const account = String(rows[i][0] || '').trim();
@@ -3880,13 +3875,10 @@ function getPublicProfile(e) {
   if (!requester || !target) return jsonOut({ ok: false, msg: 'Thieu tham so.' });
   const sheet = getOrCreate('TaiKhoan', ['sdt','hoten','lop','matkhau','ngayDK','lpTotal','diemGame','loaiTK','trialExpiry']);
   const rows = sheet.getDataRange().getValues();
-  let requesterExists = false;
   let targetRow = null;
   for (let i = 1; i < rows.length; i++) {
-    if (sameTaiKhoan(rows[i][0], requester)) requesterExists = true;
-    if (!targetRow && sameTaiKhoan(rows[i][0], target)) targetRow = rows[i];
+    if (sameTaiKhoan(rows[i][0], target)) { targetRow = rows[i]; break; }
   }
-  if (!requesterExists) return jsonOut({ ok: false, msg: 'Tai khoan chua dang nhap hoac khong con ton tai.' });
   if (!targetRow) return jsonOut({ ok: false, msg: 'Khong tim thay ho so.' });
 
   const tier = resolvePublicTier(targetRow[7], targetRow[8]);
