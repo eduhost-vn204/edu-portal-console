@@ -28,6 +28,7 @@ function doGet(e) {
     if (type === 'teachingscope')    return getTeachingScope(e);
     if (type === 'danhsachthietbi')  return getDanhSachThietBi(e);
     if (type === 'searchprofiles')   return searchPublicProfiles(e);
+    if (type === 'publicprofile')    return getPublicProfile(e);
     if (type === 'lichlive')          return getLiveSessions();
     if (type === 'huongdan')       return getHuongDan();
     if (type === 'questionstats' || type === 'getquestionstats') return getQuestionStats(e);
@@ -3820,6 +3821,22 @@ function saveHuongDan(data) {
 }
 
 
+function canonPublicAccountKey(acc) {
+  const raw = String(acc || '').trim();
+  if (!raw) return '';
+  if (raw.indexOf('@') > -1) return raw.toLowerCase();
+  const digits = raw.replace(/\D/g, '');
+  if (/^\d{9}$/.test(digits)) return '0' + digits;
+  return digits || raw.toLowerCase();
+}
+
+function resolvePublicTier(rawLoaiTK, trialExpiry) {
+  let t = String(rawLoaiTK || 'free').trim().toLowerCase() || 'free';
+  const exp = Number(trialExpiry) || 0;
+  if (t === 'vip' && exp > 0 && Date.now() > exp) t = 'free';
+  return { loaiTK: t, trialExpiry: exp };
+}
+
 function searchPublicProfiles(e) {
   const requester = String(e.parameter.hs || '').trim();
   const rawQuery = String(e.parameter.q || '').trim();
@@ -3842,9 +3859,74 @@ function searchPublicProfiles(e) {
     const accountDigits = account.replace(/\D/g, '');
     const nameMatch = query.length >= 3 && normalizeSearchText(name).indexOf(query) !== -1;
     const accountMatch = digits.length >= 4 && accountDigits.indexOf(digits) !== -1;
-    if (nameMatch || accountMatch) result.push({ key: account.toLowerCase(), hoten: name, lop: rows[i][2] || '' });
+    if (nameMatch || accountMatch) {
+      const tier = resolvePublicTier(rows[i][7], rows[i][8]);
+      result.push({
+        key: canonPublicAccountKey(account),
+        hoten: name,
+        lop: rows[i][2] || '',
+        loaiTK: tier.loaiTK,
+        trialExpiry: tier.trialExpiry,
+        lpTotal: Number(rows[i][5]) || 0
+      });
+    }
   }
   return jsonOut({ ok: true, data: result });
+}
+
+function getPublicProfile(e) {
+  const requester = String(e.parameter.hs || '').trim();
+  const target = String(e.parameter.target || '').trim();
+  if (!requester || !target) return jsonOut({ ok: false, msg: 'Thieu tham so.' });
+  const sheet = getOrCreate('TaiKhoan', ['sdt','hoten','lop','matkhau','ngayDK','lpTotal','diemGame','loaiTK','trialExpiry']);
+  const rows = sheet.getDataRange().getValues();
+  let requesterExists = false;
+  let targetRow = null;
+  for (let i = 1; i < rows.length; i++) {
+    if (sameTaiKhoan(rows[i][0], requester)) requesterExists = true;
+    if (!targetRow && sameTaiKhoan(rows[i][0], target)) targetRow = rows[i];
+  }
+  if (!requesterExists) return jsonOut({ ok: false, msg: 'Tai khoan chua dang nhap hoac khong con ton tai.' });
+  if (!targetRow) return jsonOut({ ok: false, msg: 'Khong tim thay ho so.' });
+
+  const tier = resolvePublicTier(targetRow[7], targetRow[8]);
+  let bestScore = 0;
+  let examCount = 0;
+  try {
+    const diemSheet = getOrCreate('DiemThi', ['sdt','hoten','lop','examId','diem','ngay']);
+    const dRows = diemSheet.getDataRange().getValues();
+    for (let i = 1; i < dRows.length; i++) {
+      if (sameTaiKhoan(dRows[i][0], target)) {
+        examCount++;
+        const sc = parseFloat(String(dRows[i][4] || '0').replace(',', '.')) || 0;
+        if (sc > bestScore) bestScore = sc;
+      }
+    }
+  } catch (err) {}
+
+  let lessonCount = 0;
+  try {
+    const tdSheet = getOrCreate('TienDo', ['sdt','khoa','lesson','ngay']);
+    const tRows = tdSheet.getDataRange().getValues();
+    for (let i = 1; i < tRows.length; i++) {
+      if (sameTaiKhoan(tRows[i][0], target)) lessonCount++;
+    }
+  } catch (err) {}
+
+  return jsonOut({
+    ok: true,
+    data: {
+      key: canonPublicAccountKey(targetRow[0]),
+      hoten: String(targetRow[1] || '').trim(),
+      lop: targetRow[2] || '',
+      loaiTK: tier.loaiTK,
+      trialExpiry: tier.trialExpiry,
+      lpTotal: Number(targetRow[5]) || 0,
+      bestScore: Math.round(bestScore * 100) / 100,
+      examCount: examCount,
+      lessonCount: lessonCount
+    }
+  });
 }
 
 function normalizeSearchText(value) {
