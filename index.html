@@ -1829,19 +1829,23 @@
                                 const tq = Number(m.totalQuestions || 0);
                                 const sc = Number(m.score10 || 0);
                                 const wrongNums = Array.isArray(m.wrongQuestionNumbers) ? m.wrongQuestionNumbers : [];
+                                const unansNums = Array.isArray(m.unansweredQuestionNumbers) ? m.unansweredQuestionNumbers : [];
                                 const wrongShort = wrongNums.length
                                     ? (' · <span style="color:#dc2626;font-weight:700">Sai câu ' + escapeHtmlText(wrongNums.slice(0, 6).join(', ')) + (wrongNums.length > 6 ? '…' : '') + '</span>')
-                                    : ' · <span style="color:#16a34a;font-weight:700">Đúng hết</span>';
+                                    : (unansNums.length ? '' : ' · <span style="color:#16a34a;font-weight:700">Đúng hết</span>');
+                                const unansShort = unansNums.length
+                                    ? (' · <span style="color:#64748b;font-weight:600">Bỏ trống ' + unansNums.length + ' câu</span>')
+                                    : '';
                                 const lkey = String(m.lessonKey || ev.lessonKey || ev.target || '');
                                 const safeLkey = String(m.safeLessonKey || lkey.replace(/[.#$\[\]\/]+/g, '_'));
-                                const dk = 'prac_' + (ev.sdt || ev.actorKey || '') + '_' + safeLkey + '_' + Math.round(tsMs / 30000);
+                                const dk = 'prac_' + (ev.sdt || ev.actorKey || '') + '_' + safeLkey + '_att' + (m.attemptNo || '') + '_' + Math.round(tsMs / 5000);
                                 items.push({
                                     cat: 'practice',
                                     ts: tsMs,
                                     name: ev.hoten || 'Học sinh',
                                     phone: ev.sdt || '',
                                     lop: fmtAdminClass(ev.lop),
-                                    actionHtml: `Luyện tập: <b>${escapeHtmlText(lname)}</b>${wrongShort}`,
+                                    actionHtml: `Luyện tập: <b>${escapeHtmlText(lname)}</b>${wrongShort}${unansShort}`,
                                     badgeText: `${cc}/${tq} (${(isNaN(sc) ? 0 : sc).toFixed(1)}/10)`,
                                     badgeClass: m.passed ? 'score-high' : 'score-mid',
                                     dedupKey: dk,

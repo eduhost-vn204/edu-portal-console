@@ -8758,8 +8758,10 @@ function tkdBuildEventDetail(ev) {
     const tq = m.totalQuestions !== undefined ? m.totalQuestions : 0;
     const sc = m.score10 !== undefined ? m.score10 : 0;
     const wrongArr = Array.isArray(m.wrongQuestionNumbers) ? m.wrongQuestionNumbers : [];
+    const unansArr = Array.isArray(m.unansweredQuestionNumbers) ? m.unansweredQuestionNumbers : [];
     const wrongTxt = wrongArr.length ? (' · Sai câu ' + wrongArr.slice(0, 8).join(', ') + (wrongArr.length > 8 ? '…' : '')) : ' · Đúng hết';
-    return `${lname} · ${cc}/${tq} câu (${sc}/10)${wrongTxt}`;
+    const unansTxt = unansArr.length ? (' · Bỏ trống ' + unansArr.length + ' câu') : '';
+    return `${lname} · ${cc}/${tq} câu (${sc}/10)${wrongArr.length ? wrongTxt : (unansArr.length ? '' : ' · Đúng hết')}${unansTxt}`;
   }
   if (ev.type === 'exam_submit') {
     const m = (ev.meta && typeof ev.meta === 'object') ? ev.meta : {};
@@ -9035,10 +9037,14 @@ async function tkdLoadPractice(sdt) {
       } else if (sub) {
         const scTxt = Number(sub.score10 || 0).toFixed(2).replace(/\.?0+$/, '');
         const wArr = Array.isArray(sub.wrongQuestionNumbers) ? sub.wrongQuestionNumbers : [];
+        const uArr = Array.isArray(sub.unansweredQuestionNumbers) ? sub.unansweredQuestionNumbers : [];
         statusBadge = sub.passed
           ? `<span style="padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700;background:rgba(22,163,74,.14);color:#15803d;white-space:nowrap">Đạt · ${sub.correctCount}/${sub.totalQuestions} (${scTxt}/10)</span>`
           : `<span style="padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700;background:rgba(220,38,38,.12);color:#dc2626;white-space:nowrap">Chưa đạt · ${sub.correctCount}/${sub.totalQuestions} (${scTxt}/10)</span>`;
-        detailTxt = wArr.length ? (`Sai câu: ${wArr.slice(0, 12).join(', ')}` + (wArr.length > 12 ? ` (+${wArr.length - 12})` : '')) : 'Đúng hết tất cả câu';
+        const partsDet = [];
+        if (wArr.length) partsDet.push(`Sai câu: ${wArr.slice(0, 10).join(', ')}` + (wArr.length > 10 ? ` (+${wArr.length - 10})` : ''));
+        if (uArr.length) partsDet.push(`Bỏ trống: ${uArr.slice(0, 8).join(', ')}` + (uArr.length > 8 ? ` (+${uArr.length - 8})` : ''));
+        detailTxt = partsDet.length ? partsDet.join(' · ') : 'Đúng hết tất cả câu';
       } else {
         statusBadge = `<span style="padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700;background:rgba(100,116,139,.14);color:#64748b;white-space:nowrap">Chưa nộp</span>`;
       }

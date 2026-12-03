@@ -288,8 +288,12 @@
     var totalQ = Number(snap.totalQuestions || entry.totalQuestions || items.length || 0);
     var answeredCnt = Number(snap.answeredCount || 0);
     var correctCnt = Number(snap.correctCount || 0);
-    var wrongCnt = Number(snap.wrongCount !== undefined ? snap.wrongCount : Math.max(0, answeredCnt - correctCnt));
-    var unansCnt = Math.max(0, totalQ - answeredCnt);
+    var wrongCnt = items.length
+      ? items.filter(function (x) { return x.status === 'wrong'; }).length
+      : Number(snap.wrongCount !== undefined ? snap.wrongCount : Math.max(0, answeredCnt - correctCnt));
+    var unansCnt = items.length
+      ? items.filter(function (x) { return x.status === 'unanswered' || x.status === 'partial'; }).length
+      : Number(snap.unansweredCount !== undefined ? snap.unansweredCount : Math.max(0, totalQ - answeredCnt));
 
     toolbarEl.innerHTML = [
       '<div class="vpi-row">',
