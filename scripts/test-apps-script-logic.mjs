@@ -98,12 +98,24 @@ class MockSpreadsheet {
 
 // ── Tạo VM Sandbox nạp trực tiếp toàn bộ src/Mã.js ──
 const sandboxProperties = {
-  ADMIN_KEY: 'secret_test_admin_key'
+  ADMIN_KEY: 'secret_test_admin_key',
+  TELEGRAM_BOT_TOKEN: 'dummy_bot_token_for_vm_test',
+  TELEGRAM_CHAT_ID: '123456789'
 };
 
+const telegramRequests = [];
 const activeSpreadsheet = new MockSpreadsheet();
 
 const sandbox = {
+  UrlFetchApp: {
+    fetch(url, opts) {
+      telegramRequests.push({ url: String(url), opts: opts || {} });
+      return {
+        getResponseCode() { return 200; },
+        getContentText() { return '{"ok":true}'; }
+      };
+    }
+  },
   PropertiesService: {
     getScriptProperties() {
       return {
@@ -340,6 +352,51 @@ await test('13. runAdminSelfTest hoàn thành chuỗi test cô lập Premium -> 
   // Xác minh không để lại tài khoản rác sau khi self-test
   const tk = activeSpreadsheet.getSheetByName('TaiKhoan');
   assert.equal(tk.getLastRow(), 3, 'Chỉ còn 1 header + 2 tài khoản ban đầu');
+});
+
+// ── 6. Kiểm thử thông báo Telegram 24/7 khi nộp luyện tập ──
+await test('14. loghoatdong với "Nộp luyện tập" ghi Sheet HoatDong và bắn Telegram kèm câu sai + link Zalo', () => {
+  resetDatabase();
+  telegramRequests.length = 0;
+  const res = sandbox.doPost({
+    postData: {
+      contents: JSON.stringify({
+        action: 'loghoatdong',
+        sdt: '0378973700',
+        ten: 'Nguyễn Minh Anh',
+        lop: '12A1',
+        hanhdong: 'Nộp luyện tập',
+        chitiet: 'Bài 1 · 27/30 câu (9.0/10) · Sai 3 câu: Câu 5, 19, 29',
+        teleDetail: '📘 NỘP LUYỆN TẬP BÀI HỌC\nHọc sinh: Nguyễn Minh Anh · Lớp 12A1\nTài khoản: 0378973700\nBài học: Bài 1. Cấu trúc chất\nKết quả: 27/30 câu đúng (9/10)\nCâu làm sai: Câu 5, 19, 29'
+      })
+    }
+  });
+  assert.equal(res.ok, true);
+  const hd = activeSpreadsheet.getSheetByName('HoatDong');
+  assert.equal(hd.getLastRow(), 4);
+  assert.equal(telegramRequests.length, 1);
+  assert.ok(telegramRequests[0].url.includes('api.telegram.org/bot'));
+  const tgPayload = JSON.parse(telegramRequests[0].opts.payload);
+  assert.ok(tgPayload.text.includes('Nguyễn Minh Anh'));
+  assert.ok(tgPayload.text.includes('Câu 5, 19, 29'));
+  assert.ok(tgPayload.text.includes('https://zalo.me/0378973700'));
+});
+
+await test('15. loghoatdong với hành động thường ("Vào trang") KHÔNG bắn Telegram', () => {
+  resetDatabase();
+  telegramRequests.length = 0;
+  const res = sandbox.doPost({
+    postData: {
+      contents: JSON.stringify({
+        action: 'loghoatdong',
+        sdt: '0378973700',
+        hanhdong: 'Vào trang',
+        chitiet: 'Khóa học'
+      })
+    }
+  });
+  assert.equal(res.ok, true);
+  assert.equal(telegramRequests.length, 0);
 });
 
 console.log(`\n${passed} test đặc trưng trực tiếp từ src/Mã.js đã hoàn thành 100%!`);

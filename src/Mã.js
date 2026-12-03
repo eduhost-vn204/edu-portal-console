@@ -3341,7 +3341,28 @@ function logHoatDong(data) {
   const n = sheet.getLastRow();
   if (n > 20000) sheet.deleteRows(2, 2000);
   const actLow = actClean.trim().toLowerCase();
-  if (actLow === 'góp ý / báo lỗi' || actLow === 'giữ suất vip' || actLow === 'nộp bài thi') {
+  if (actLow === 'nộp luyện tập') {
+    const rawTele = String(data.teleDetail || '').trim();
+    const zaloLine = formatTelegramZaloLink(sdt);
+    let teleMsg = '';
+    if (rawTele) {
+      teleMsg = rawTele.slice(0, 1800);
+      if (zaloLine && teleMsg.indexOf('zalo.me/') === -1) {
+        teleMsg += zaloLine;
+      }
+    } else {
+      const hsTen = String(data.ten || '').trim();
+      const hsLop = String(data.lop || '').trim();
+      const hsLine = hsTen ? ('Học sinh: ' + hsTen + (hsLop ? (' · Lớp ' + hsLop) : '') + '\n') : '';
+      teleMsg =
+        '📘 NỘP LUYỆN TẬP BÀI HỌC\n' +
+        hsLine +
+        'Tài khoản: ' + dispSdt(sdt) + '\n' +
+        'Chi tiết: ' + detClean +
+        zaloLine;
+    }
+    notifyTelegramAdmin(teleMsg);
+  } else if (actLow === 'góp ý / báo lỗi' || actLow === 'giữ suất vip' || actLow === 'nộp bài thi') {
     const icon = actLow === 'góp ý / báo lỗi' ? '📩' : (actLow === 'giữ suất vip' ? '👑' : '📝');
     notifyTelegramAdmin(
       icon + ' ' + actClean.trim().toUpperCase() + '\n' +

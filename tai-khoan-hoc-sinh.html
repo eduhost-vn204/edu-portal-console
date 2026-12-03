@@ -8044,6 +8044,12 @@ nh3Drop.addEventListener('drop',e=>{const f=e.dataTransfer.files[0];if(f)handleF
     <h4 style="font-size:14px;font-weight:800;margin-bottom:8px"><i class="fa-solid fa-book-open" style="color:#16a34a"></i> Bài học đã hoàn thành</h4>
     <div id="tkd-tiendo" style="background:var(--bg2);border:1px solid var(--border);border-radius:10px;max-height:180px;overflow-y:auto;margin-bottom:16px;font-size:12.5px"></div>
 
+    <h4 style="font-size:14px;font-weight:800;margin-bottom:8px;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+      <span><i class="fa-solid fa-list-check" style="color:#0284c7"></i> Tiến độ &amp; Luyện tập bài học</span>
+      <span id="tkd-practice-summary" style="font-size:11.5px;font-weight:700;color:var(--gray)"></span>
+    </h4>
+    <div id="tkd-practice" style="background:var(--bg2);border:1px solid var(--border);border-radius:10px;max-height:240px;overflow-y:auto;margin-bottom:16px;font-size:12.5px"></div>
+
     <h4 style="font-size:14px;font-weight:800;margin-bottom:8px"><i class="fa-solid fa-file-pen" style="color:#d97706"></i> Kết quả thi</h4>
     <div id="tkd-diem" style="background:var(--bg2);border:1px solid var(--border);border-radius:10px;max-height:180px;overflow-y:auto;font-size:12.5px"></div>
   </div>
@@ -8395,6 +8401,7 @@ async function loadTaiKhoan(force) {
     if (authAlert) authAlert.style.display = 'none';
     tkLoaded = true;
     renderTK(allTK);
+    tkdHandleDeepLink();
   } catch(e) {
     if (tkList && allTK.length === 0) {
       tkList.innerHTML = '<tr><td colspan="10" style="text-align:center;padding:30px;color:var(--red)">Lỗi tải dữ liệu: ' + e.message + '</td></tr>';
@@ -8662,9 +8669,12 @@ function openTkDetail(sdt) {
   const loading = '<div style="padding:16px;text-align:center;color:var(--gray2)">Đang tải...</div>';
   document.getElementById('tkd-act').innerHTML = loading;
   document.getElementById('tkd-tiendo').innerHTML = loading;
+  document.getElementById('tkd-practice').innerHTML = loading;
+  const pSumEl = document.getElementById('tkd-practice-summary');
+  if (pSumEl) pSumEl.textContent = '';
   document.getElementById('tkd-diem').innerHTML = loading;
   document.getElementById('tk-detail').style.display = 'flex';
-  tkdLoadAct(sdt); tkdLoadTienDo(sdt); tkdLoadDiem(sdt);
+  tkdLoadAct(sdt); tkdLoadTienDo(sdt); tkdLoadPractice(sdt); tkdLoadDiem(sdt);
 }
 function closeTkDetail() { document.getElementById('tk-detail').style.display = 'none'; }
 document.getElementById('tk-detail').addEventListener('click', function(e){ if (e.target === this) closeTkDetail(); });
@@ -8718,6 +8728,7 @@ function tkdMapEventAction(type, ev) {
     exam_start: 'Bắt đầu làm đề',
     exam_question_view: 'Xem câu hỏi',
     exam_submit: 'Nộp bài thi',
+    practice_submit: 'Nộp luyện tập',
     qualified_exam_recorded: 'Hoàn thành đề hợp lệ',
     paywall_hit: 'Chạm khóa VIP',
     upgrade_modal_open: 'Mở gói VIP/Pro',
@@ -8739,6 +8750,16 @@ function tkdBuildEventDetail(ev) {
     const sec = Number((ev.meta && ev.meta.activeSec !== undefined ? ev.meta.activeSec : ev.activeSec) || 0);
     const pg = ev.target || ev.page || ev.label || '';
     return (pg ? pg : 'Trang web') + (sec > 0 ? (' · ' + sec + 's hoạt động') : '');
+  }
+  if (ev.type === 'practice_submit') {
+    const m = (ev.meta && typeof ev.meta === 'object') ? ev.meta : {};
+    const lname = m.lessonName || ev.lessonName || ev.label || ev.target || 'Luyện tập bài học';
+    const cc = m.correctCount !== undefined ? m.correctCount : 0;
+    const tq = m.totalQuestions !== undefined ? m.totalQuestions : 0;
+    const sc = m.score10 !== undefined ? m.score10 : 0;
+    const wrongArr = Array.isArray(m.wrongQuestionNumbers) ? m.wrongQuestionNumbers : [];
+    const wrongTxt = wrongArr.length ? (' · Sai câu ' + wrongArr.slice(0, 8).join(', ') + (wrongArr.length > 8 ? '…' : '')) : ' · Đúng hết';
+    return `${lname} · ${cc}/${tq} câu (${sc}/10)${wrongTxt}`;
   }
   if (ev.type === 'exam_submit') {
     const m = (ev.meta && typeof ev.meta === 'object') ? ev.meta : {};
@@ -8941,6 +8962,112 @@ async function tkdLoadTienDo(sdt) {
       <span style="color:var(--gray)">${esc(t.khoa||'')}</span>
     </div>`).join('');
   } catch(e) { if (tkdSdt === sdt) el.innerHTML = '<div style="padding:14px;color:var(--red)">Lỗi tải: ' + e.message + '</div>'; }
+}
+
+let _tkdPracticeEntries = [];
+let _tkdDeepLinkHandled = false;
+let _tkdPendingPracticeLesson = '';
+
+function tkdHandleDeepLink() {
+  if (_tkdDeepLinkHandled) return;
+  _tkdDeepLinkHandled = true;
+  try {
+    const sp = new URLSearchParams(window.location.search || '');
+    const qSdt = String(sp.get('sdt') || '').trim();
+    const qLesson = String(sp.get('practiceLesson') || '').trim();
+    if (!qSdt) return;
+    if (qLesson) _tkdPendingPracticeLesson = qLesson;
+    const matched = allTK.find(r => tkdSameSdt(r.sdt, qSdt));
+    if (matched) openTkDetail(matched.sdt);
+  } catch(e) {}
+}
+
+function tkdOpenPracticeEntry(idx) {
+  const entry = _tkdPracticeEntries[idx];
+  if (!entry || typeof VlxtAdminPractice === 'undefined') return;
+  const r = allTK.find(x => String(x.sdt) === String(tkdSdt)) || {};
+  const resolvedName = entry.lessonName || tkdResolveLessonName(entry.lessonKey);
+  VlxtAdminPractice.openModal({
+    sdt: tkdSdt,
+    studentName: r.hoten || tkdSdt,
+    studentClass: tkFmtLop(r.lop || ''),
+    entry: Object.assign({}, entry, { lessonName: resolvedName }),
+    lessonKey: entry.lessonKey,
+    lessonName: resolvedName,
+    showProfileLink: false
+  });
+}
+
+async function tkdLoadPractice(sdt) {
+  const el = document.getElementById('tkd-practice');
+  const sumEl = document.getElementById('tkd-practice-summary');
+  if (!el) return;
+  try {
+    if (typeof VlxtAdminPractice === 'undefined') {
+      el.innerHTML = '<div style="padding:14px;color:var(--gray2)">Chưa nạp module kiểm tra luyện tập.</div>';
+      return;
+    }
+    const list = await VlxtAdminPractice.fetchStudentPracticeAll(sdt);
+    if (tkdSdt !== sdt) return;
+    _tkdPracticeEntries = Array.isArray(list) ? list : [];
+    if (!_tkdPracticeEntries.length) {
+      if (sumEl) sumEl.textContent = '0 bài';
+      el.innerHTML = '<div style="padding:14px;color:var(--gray2)">Học sinh chưa có tiến độ làm bài luyện tập nào được đồng bộ.</div>';
+      return;
+    }
+    const submittedCnt = _tkdPracticeEntries.filter(e => e.latestSubmission).length;
+    const draftCnt = _tkdPracticeEntries.filter(e => e.draft && Number(e.draft.updatedAt || 0) > Number((e.latestSubmission && e.latestSubmission.submittedAt) || 0)).length;
+    if (sumEl) {
+      sumEl.textContent = `${_tkdPracticeEntries.length} bài` + (submittedCnt ? ` · ${submittedCnt} đã nộp` : '') + (draftCnt ? ` · ${draftCnt} đang làm dở` : '');
+    }
+
+    el.innerHTML = _tkdPracticeEntries.map((entry, idx) => {
+      const title = entry.lessonName || tkdResolveLessonName(entry.lessonKey);
+      const sub = entry.latestSubmission;
+      const draft = entry.draft;
+      const hasFreshDraft = Boolean(draft && Number(draft.updatedAt || 0) > Number((sub && sub.submittedAt) || 0));
+      let statusBadge = '';
+      let detailTxt = '';
+      if (hasFreshDraft) {
+        const tot = entry.totalQuestions || draft.totalQuestions || 0;
+        statusBadge = `<span style="padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700;background:rgba(2,132,199,.12);color:#0284c7;white-space:nowrap">Đang làm · ${draft.answeredCount || 0}/${tot}</span>`;
+        detailTxt = sub ? `Lần nộp gần nhất: ${sub.correctCount}/${sub.totalQuestions} (${sub.score10}/10)` : `Đã chọn ${draft.answeredCount || 0}/${tot} câu`;
+      } else if (sub) {
+        const scTxt = Number(sub.score10 || 0).toFixed(2).replace(/\.?0+$/, '');
+        const wArr = Array.isArray(sub.wrongQuestionNumbers) ? sub.wrongQuestionNumbers : [];
+        statusBadge = sub.passed
+          ? `<span style="padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700;background:rgba(22,163,74,.14);color:#15803d;white-space:nowrap">Đạt · ${sub.correctCount}/${sub.totalQuestions} (${scTxt}/10)</span>`
+          : `<span style="padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700;background:rgba(220,38,38,.12);color:#dc2626;white-space:nowrap">Chưa đạt · ${sub.correctCount}/${sub.totalQuestions} (${scTxt}/10)</span>`;
+        detailTxt = wArr.length ? (`Sai câu: ${wArr.slice(0, 12).join(', ')}` + (wArr.length > 12 ? ` (+${wArr.length - 12})` : '')) : 'Đúng hết tất cả câu';
+      } else {
+        statusBadge = `<span style="padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700;background:rgba(100,116,139,.14);color:#64748b;white-space:nowrap">Chưa nộp</span>`;
+      }
+      return `<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 12px;border-bottom:1px solid var(--border);flex-wrap:wrap">
+        <div style="min-width:0;flex:1">
+          <div style="font-weight:700;display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            <span>${esc(title)}</span>
+            ${statusBadge}
+          </div>
+          <div style="font-size:11.5px;color:var(--gray);margin-top:2px">
+            ${tkdFmtTime(entry.updatedAt)}${entry.courseName ? (' · ' + esc(entry.courseName)) : ''}${detailTxt ? (' · ' + esc(detailTxt)) : ''}
+          </div>
+        </div>
+        <button type="button" onclick="tkdOpenPracticeEntry(${idx})" style="padding:5px 10px;border-radius:7px;border:1px solid var(--border);background:var(--bg);color:var(--blue);font-size:11.5px;font-weight:700;cursor:pointer;white-space:nowrap;font-family:inherit">Xem chi tiết →</button>
+      </div>`;
+    }).join('');
+
+    if (_tkdPendingPracticeLesson) {
+      const targetSafe = VlxtAdminPractice.sanitizeLessonKey(_tkdPendingPracticeLesson);
+      const matchIdx = _tkdPracticeEntries.findIndex(e =>
+        VlxtAdminPractice.sanitizeLessonKey(e.lessonKey || e.safeKey) === targetSafe ||
+        String(e.lessonKey || '') === _tkdPendingPracticeLesson
+      );
+      _tkdPendingPracticeLesson = '';
+      if (matchIdx >= 0) tkdOpenPracticeEntry(matchIdx);
+    }
+  } catch(e) {
+    if (tkdSdt === sdt) el.innerHTML = '<div style="padding:14px;color:var(--red)">Lỗi tải luyện tập: ' + esc(e.message) + '</div>';
+  }
 }
 
 function tkdCandidateProfileKeys(sdt) {
@@ -10214,6 +10341,7 @@ document.addEventListener('DOMContentLoaded', function() {
 });
 </script>
 
+<script src="assets/admin-practice-inspector.js?v=20261203a"></script>
 <script defer src="assets/admin-telemetry.js?v=20261128"></script>
 </body>
 </html>
