@@ -791,6 +791,169 @@ it('35. getBaiHoc: Public GET trả về BaiNenTang và bảo đảm ẩn bài d
   assert.equal(b12, undefined, 'B12_EMPTY phải bị ẩn');
 });
 
+function setupGoogleTokenMock(onTelegram) {
+  mockFetchHandler = (url, opts) => {
+    const u = String(url || '');
+    if (u.includes('oauth2.googleapis.com/tokeninfo')) {
+      const tokenPart = (u.split('id_token=')[1] || '').split('&')[0];
+      const decoded = decodeURIComponent(tokenPart);
+      const parts = decoded.split('.');
+      const payload = parts[1] ? JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8')) : {};
+      return { getResponseCode() { return 200; }, getContentText() { return JSON.stringify(payload); } };
+    }
+    if (u.includes('api.telegram.org')) {
+      let msg = '';
+      try {
+        const parsed = opts && opts.payload ? JSON.parse(String(opts.payload)) : {};
+        msg = String(parsed.text || '');
+      } catch (e) {
+        msg = opts && opts.payload ? String(opts.payload.text || '') : '';
+      }
+      if (typeof onTelegram === 'function') onTelegram(msg);
+      return { getResponseCode() { return 200; }, getContentText() { return '{"ok":true}'; } };
+    }
+    return { getResponseCode() { return 404; }, getContentText() { return '{}'; } };
+  };
+}
+
+it('36. Google login + updateaccount bằng HMAC token: lưu hoten, lop, soDienThoai và chống tự nâng quyền', () => {
+  resetDatabase();
+  sandboxProperties.TELEGRAM_BOT_TOKEN = 'test_bot_token';
+  sandboxProperties.TELEGRAM_CHAT_ID = '123456';
+  const cred = createMockGoogleCredential({
+    email: 'hocsinh.moi@gmail.com',
+    name: 'Google Display Name',
+    sub: 'sub_new_google_1'
+  });
+  let telegramText = '';
+  setupGoogleTokenMock((txt) => { telegramText = txt; });
+
+  // Lần 1: loginGoogle tạo tài khoản mới
+  const loginRes1 = sandbox.doPost({
+    postData: { contents: JSON.stringify({ action: 'logingoogle', credential: cred, deviceId: 'dev_google_1' }) }
+  });
+  assert.equal(loginRes1.ok, true);
+  assert.equal(loginRes1.user.sdt, 'hocsinh.moi@gmail.com');
+  assert.equal(loginRes1.user.lop, 'Google');
+  assert.equal(loginRes1.user.soDienThoai, '');
+  assert(loginRes1.user.token, 'Phải trả về user token');
+
+  // Học sinh cập nhật hồ sơ bằng token (không có adminKey) + thử gửi mienVideo: true
+  const updRes = sandbox.doPost({
+    postData: {
+      contents: JSON.stringify({
+        action: 'updateaccount',
+        sdt: loginRes1.user.sdt,
+        hoten: 'Nguyễn Minh An',
+        lop: '12A2 - THPT Lê Lợi',
+        soDienThoai: '0912345678',
+        token: loginRes1.user.token,
+        mienVideo: true,
+        mienLuyenTap: true
+      })
+    }
+  });
+  assert.equal(updRes.ok, true);
+  assert.equal(updRes.user.hoten, 'Nguyễn Minh An');
+  assert.equal(updRes.user.lop, '12A2 - THPT Lê Lợi');
+  assert.equal(updRes.user.soDienThoai, '0912345678');
+
+  // Chắc chắn mienVideo/mienLuyenTap không bị học sinh tự bật trái phép
+  const tkSheet = activeSpreadsheet.getSheetByName('TaiKhoan');
+  const row = tkSheet.data.find(r => r[0] === 'hocsinh.moi@gmail.com');
+  assert(row, 'Phải tìm thấy dòng trong TaiKhoan');
+  assert.equal(row[1], 'Nguyễn Minh An');
+  assert.equal(row[2], '12A2 - THPT Lê Lợi');
+  assert.equal(row[9], false, 'Học sinh không thể tự bật mienVideo');
+  assert.equal(row[11], false, 'Học sinh không thể tự bật mienLuyenTap');
+  assert.equal(row[12], '0912345678', 'Cột 13 phải lưu nguyên số 0 đầu của soDienThoai');
+  assert(telegramText.includes('0912345678'), 'Telegram phải báo kèm SĐT liên hệ');
+});
+
+it('37. updateaccount: từ chối sai token, IDOR sửa tài khoản khác, và từ chối soDienThoai không hợp lệ', () => {
+  resetDatabase();
+  setupGoogleTokenMock();
+  const credA = createMockGoogleCredential({ email: 'hs.a@gmail.com', name: 'HS A', sub: 'sub_a' });
+  const credB = createMockGoogleCredential({ email: 'hs.b@gmail.com', name: 'HS B', sub: 'sub_b' });
+  const resA = sandbox.doPost({ postData: { contents: JSON.stringify({ action: 'logingoogle', credential: credA }) } });
+  const resB = sandbox.doPost({ postData: { contents: JSON.stringify({ action: 'logingoogle', credential: credB }) } });
+  assert.equal(resA.ok, true);
+  assert.equal(resB.ok, true);
+
+  // Sai token
+  const badTok = sandbox.doPost({
+    postData: { contents: JSON.stringify({ action: 'updateaccount', sdt: 'hs.a@gmail.com', hoten: 'Fake', lop: '12A1', soDienThoai: '0912345678', token: 'invalid.tok' }) }
+  });
+  assert.equal(badTok.ok, false);
+  assert.equal(badTok.msg, 'Unauthorized');
+
+  // IDOR: dùng token B sửa tài khoản A
+  const idor = sandbox.doPost({
+    postData: { contents: JSON.stringify({ action: 'updateaccount', sdt: 'hs.a@gmail.com', hoten: 'Hack', lop: '12A1', soDienThoai: '0912345678', token: resB.user.token }) }
+  });
+  assert.equal(idor.ok, false);
+  assert.equal(idor.msg, 'Unauthorized');
+
+  // SĐT sai định dạng
+  const badPhone = sandbox.doPost({
+    postData: { contents: JSON.stringify({ action: 'updateaccount', sdt: 'hs.a@gmail.com', hoten: 'HS A', lop: '12A1', soDienThoai: '123', token: resA.user.token }) }
+  });
+  assert.equal(badPhone.ok, false);
+});
+
+it('38. Google re-login: giữ nguyên hoten, lop, soDienThoai đã cập nhật và trả về đủ cho Admin/Profile', () => {
+  resetDatabase();
+  setupGoogleTokenMock();
+  const cred = createMockGoogleCredential({
+    email: 'hocsinh.quaylai@gmail.com',
+    name: 'Ten Goc Google',
+    sub: 'sub_return_1'
+  });
+  const r1 = sandbox.doPost({ postData: { contents: JSON.stringify({ action: 'logingoogle', credential: cred }) } });
+  assert.equal(r1.ok, true);
+
+  const upd = sandbox.doPost({
+    postData: {
+      contents: JSON.stringify({
+        action: 'updateaccount',
+        sdt: 'hocsinh.quaylai@gmail.com',
+        hoten: 'Trần Bảo Ngọc',
+        lop: '12A9 - THPT Chuyên',
+        soDienThoai: '0987654321',
+        token: r1.user.token
+      })
+    }
+  });
+  assert.equal(upd.ok, true);
+
+  // Đăng nhập lại bằng Google lần 2 (Google token vẫn mang name='Ten Goc Google')
+  const r2 = sandbox.doPost({ postData: { contents: JSON.stringify({ action: 'logingoogle', credential: cred }) } });
+  assert.equal(r2.ok, true);
+  assert.equal(r2.user.hoten, 'Trần Bảo Ngọc', 'Không được ghi đè hoten đã sửa bằng tên Google');
+  assert.equal(r2.user.lop, '12A9 - THPT Chuyên', 'Phải nhớ lớp đã điền');
+  assert.equal(r2.user.soDienThoai, '0987654321', 'Phải trả về soDienThoai');
+
+  // Kiểm tra getProfile POST trả về soDienThoai
+  const prof = sandbox.doPost({
+    postData: { contents: JSON.stringify({ action: 'getprofile', sdt: 'hocsinh.quaylai@gmail.com', token: r2.user.token }) }
+  });
+  assert.equal(prof.ok, true);
+  assert.equal(prof.user.soDienThoai, '0987654321');
+  assert.equal(prof.user.lop, '12A9 - THPT Chuyên');
+
+  // Kiểm tra Admin getDanhSachTaiKhoan trả về soDienThoai
+  const ds = sandbox.doGet({
+    parameter: { type: 'danhsachtaikhoan', adminKey: 'secret_test_admin_key' }
+  });
+  assert.equal(ds.ok, true);
+  assert(Array.isArray(ds.data));
+  const item = ds.data.find(x => x.sdt === 'hocsinh.quaylai@gmail.com');
+  assert(item, 'Admin list phải chứa tài khoản Google');
+  assert.equal(item.hoten, 'Trần Bảo Ngọc');
+  assert.equal(item.lop, '12A9 - THPT Chuyên');
+  assert.equal(item.soDienThoai, '0987654321');
+});
+
 console.log('\n===============================================================');
 console.log(`KẾT QUẢ: ${passed}/${total} test cases ĐẠT (${Math.round(passed/total*100)}% PASS).`);
 console.log('===============================================================');

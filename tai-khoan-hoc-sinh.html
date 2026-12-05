@@ -8412,7 +8412,7 @@ async function loadTaiKhoan(force) {
 
 function filterTK() {
   const q = document.getElementById('tk-search').value.toLowerCase().trim();
-  const filtered = q ? allTK.filter(r => (r.hoten||'').toLowerCase().includes(q) || (r.sdt||'').includes(q)) : allTK;
+  const filtered = q ? allTK.filter(r => (r.hoten||'').toLowerCase().includes(q) || (r.sdt||'').toLowerCase().includes(q) || (r.soDienThoai||'').toLowerCase().includes(q)) : allTK;
   renderTK(filtered);
 }
 
@@ -8469,7 +8469,7 @@ function renderTK(list) {
 
       return `<tr style="border-bottom:1px solid var(--border);transition:background .1s;cursor:pointer" title="Bấm để xem chi tiết" onclick="openTkDetail('${esc(r.sdt)}')" onmouseover="this.style.background='var(--bg2)'" onmouseout="this.style.background=''">
         <td style="padding:10px 14px;font-weight:600">${esc(r.hoten||'—')}</td>
-        <td style="padding:10px 14px;font-family:'DM Mono',monospace;font-size:12px">${esc(r.sdt||'—')}</td>
+        <td style="padding:10px 14px;font-family:'DM Mono',monospace;font-size:12px">${esc(r.sdt||'—')}${r.soDienThoai && String(r.soDienThoai) !== String(r.sdt) ? `<div style="font-size:11px;color:var(--blue);margin-top:2px">SĐT: ${esc(r.soDienThoai)}</div>` : ''}</td>
         <td style="padding:10px 14px">${esc(tkFmtLop(r.lop)||'—')}</td>
         <td style="padding:10px 14px">${badge}</td>
         <td style="padding:10px 14px;font-size:12px;color:var(--gray2)">${expTxt}</td>
@@ -8658,7 +8658,7 @@ function openTkDetail(sdt) {
   const exp = r.trialExpiry ? Number(r.trialExpiry) : 0;
   document.getElementById('tkd-name').textContent = r.hoten || '—';
   document.getElementById('tkd-badge').innerHTML = tkdBadgeHtml(r, now);
-  document.getElementById('tkd-sdt').textContent = r.sdt || '—';
+  document.getElementById('tkd-sdt').textContent = (r.soDienThoai && String(r.soDienThoai) !== String(r.sdt)) ? `${r.sdt || '—'} · SĐT: ${r.soDienThoai}` : (r.sdt || '—');
   const lopClean = tkFmtLop(r.lop);
   document.getElementById('tkd-lop').value = (lopClean && lopClean !== 'Google') ? lopClean : '';
   document.getElementById('tkd-lop').placeholder = (r.lop === 'Google') ? 'Chưa có — nhập lớp' : 'Nhập lớp';

@@ -502,6 +502,21 @@ function verifyGoogleIdToken(credential) {
 
 // ── Đăng nhập bằng Google ────────────────────────────────────
 
+function ensureTaiKhoanPhoneHeader_(sheet) {
+  try {
+    const h13 = String(sheet.getRange(1, 13, 1, 1).getValues()[0][0] || '').trim();
+    if (!h13) sheet.getRange(1, 13).setValue('soDienThoai');
+  } catch (e) {}
+}
+
+function normalizeContactPhone_(raw) {
+  const digits = String(raw || '').replace(/\D/g, '');
+  if (!digits) return '';
+  if (digits.length === 9 && /^[1-9]/.test(digits)) return '0' + digits;
+  if (digits.length >= 9 && digits.length <= 11) return digits;
+  return '';
+}
+
 function loginGoogle(data) {
   // BƯỚC 1: Preflight AUTH_SECRET và GOOGLE_CLIENT_ID trước khi đụng bất kỳ Sheet nào (Fail-Closed)
   try {
@@ -543,17 +558,24 @@ function loginGoogle(data) {
   const avatar = googleUser.picture || '';
 
   // BƯỚC 3: Xử lý tài khoản trong Sheet TaiKhoan
-  const sheet = getOrCreate('TaiKhoan', ['sdt','hoten','lop','matkhau','ngayDK','lpTotal','diemGame','loaiTK','trialExpiry','mienVideo','tracNghiemVideo','mienLuyenTap']);
+  const sheet = getOrCreate('TaiKhoan', ['sdt','hoten','lop','matkhau','ngayDK','lpTotal','diemGame','loaiTK','trialExpiry','mienVideo','tracNghiemVideo','mienLuyenTap','soDienThoai']);
   const rows  = sheet.getDataRange().getValues();
 
   // 3.1. Tài khoản Google đã tồn tại → đăng nhập bình thường, KHÔNG check thiết bị
   for (let i = 1; i < rows.length; i++) {
     if (String(rows[i][0]).trim().toLowerCase() === email) {
-      if (hoten && rows[i][1] !== hoten) sheet.getRange(i+1, 2).setValue(hoten);
+      if (hoten && !String(rows[i][1] || '').trim()) sheet.getRange(i + 1, 2).setValue(hoten);
       if (data.lop && data.lop !== 'Google') {
         const lopCell = sheet.getRange(i + 1, 3);
         lopCell.setNumberFormat('@');
         lopCell.setValue(String(data.lop));
+      }
+      const incomingPhone = normalizeContactPhone_(data.soDienThoai || data.phone || '');
+      if (incomingPhone) {
+        ensureTaiKhoanPhoneHeader_(sheet);
+        const phoneCell = sheet.getRange(i + 1, 13);
+        phoneCell.setNumberFormat('@');
+        phoneCell.setValue(incomingPhone);
       }
       let loaiTK      = rows[i][7] || 'vip';
       let trialExpiry = rows[i][8] ? Number(rows[i][8]) : 0;
@@ -564,12 +586,17 @@ function loginGoogle(data) {
         loaiTK = 'free';
         sheet.getRange(i + 1, 8).setValue('free');
       }
+      const savedHoten = String(rows[i][1] || '').trim() || hoten;
+      const savedLop   = (data.lop && data.lop !== 'Google') ? String(data.lop) : (rows[i][2] || 'Google');
+      const savedPhone = incomingPhone || dispSdt(rows[i][12] || '');
       const token = generateUserToken(rows[i][0], { loaiTK: loaiTK, trialExpiry: trialExpiry });
       return jsonOut({ ok: true, user: {
-        sdt: rows[i][0], hoten: hoten || rows[i][1],
-        lop: rows[i][2] || 'Google', email: email,
+        sdt: rows[i][0], hoten: savedHoten,
+        lop: savedLop, email: email,
+        soDienThoai: savedPhone, phone: savedPhone,
         avatar: avatar || '', lpTotal: rows[i][5] || 0,
         loaiTK: loaiTK, trialExpiry: trialExpiry, mienVideo: !!(rows[i][9]), tracNghiemVideo: (rows[i][10] === false ? false : true),
+        mienLuyenTap: !!(rows[i][11]),
         token: token
       }});
     }
@@ -593,7 +620,7 @@ function loginGoogle(data) {
   const now         = new Date();
   const trialExpiry = now.getTime() + 7 * 24 * 60 * 60 * 1000;
   const loaiTK      = 'vip';
-  sheet.appendRow([email, hoten, 'Google', 'GOOGLE_AUTH', now.toISOString(), 0, 0, loaiTK, trialExpiry]);
+  sheet.appendRow([email, hoten, 'Google', 'GOOGLE_AUTH', now.toISOString(), 0, 0, loaiTK, trialExpiry, false, true, false, '']);
   if (DEVICE_LOCK_ENABLED && deviceId) {
     const devSheet = getOrCreate('ThietBiHocThu', ['deviceId','sdt','hoten','trialStart','trialExpiry','soLanChan']);
     devSheet.getRange(devSheet.getLastRow() + 1, 2, 1, 1).setNumberFormat('@');
@@ -608,8 +635,9 @@ function loginGoogle(data) {
   return jsonOut({ ok: true, user: {
     sdt: email, hoten: hoten,
     lop: 'Google', email: email,
+    soDienThoai: '', phone: '',
     avatar: avatar || '', lpTotal: 0,
-    loaiTK: loaiTK, trialExpiry: trialExpiry, mienVideo: false, tracNghiemVideo: false,
+    loaiTK: loaiTK, trialExpiry: trialExpiry, mienVideo: false, tracNghiemVideo: false, mienLuyenTap: false,
     token: token
   }});
 }
@@ -685,7 +713,9 @@ function getProfile(dataOrEvent) {
         trialExpiry: _trialExpiry,
         mienVideo: !!(rows[i][9]),
         tracNghiemVideo: (rows[i][10] === false ? false : true),
-        mienLuyenTap: !!(rows[i][11])
+        mienLuyenTap: !!(rows[i][11]),
+        soDienThoai: dispSdt(rows[i][12] || ''),
+        phone: dispSdt(rows[i][12] || '')
         // TUYỆT ĐỐI KHÔNG cấp phát token mới tại getProfile!
       };
       break;
@@ -2801,7 +2831,7 @@ function setVipStatus(data) {
 function getDanhSachTaiKhoan(e) {
   if (!requireAdmin(e.parameter.adminKey)) return jsonOut({ error: 'Unauthorized' });
 
-  const sheet = getOrCreate('TaiKhoan', ['sdt','hoten','lop','matkhau','ngayDK','lpTotal','diemGame','loaiTK','trialExpiry','mienVideo','tracNghiemVideo','mienLuyenTap']);
+  const sheet = getOrCreate('TaiKhoan', ['sdt','hoten','lop','matkhau','ngayDK','lpTotal','diemGame','loaiTK','trialExpiry','mienVideo','tracNghiemVideo','mienLuyenTap','soDienThoai']);
   const rows  = sheet.getDataRange().getValues();
   const result = [];
   for (let i = 1; i < rows.length; i++) {
@@ -2817,6 +2847,7 @@ function getDanhSachTaiKhoan(e) {
       mienVideo:    !!(rows[i][9]),
       tracNghiemVideo: (rows[i][10] === false ? false : true),
       mienLuyenTap: !!(rows[i][11]),
+      soDienThoai:  dispSdt(rows[i][12] || '')
     });
   }
   return jsonOut({ ok: true, data: result });
@@ -3390,25 +3421,84 @@ function getHoatDong(e) {
   return jsonOut({ ok: true, data: out });
 }
 
-// ── POST Admin: sửa thông tin tài khoản (Lớp, Họ tên) ──
+// ── POST Admin hoặc chính Học sinh (kèm HMAC token): sửa thông tin tài khoản (Lớp, Họ tên, SĐT) ──
 function updateAccount(data) {
-  if (!requireAdmin(data.adminKey)) return jsonOut({ ok: false, msg: 'Unauthorized' });
-  const sdt = String(data.sdt || '').trim();
+  const isAdmin = requireAdmin(data && data.adminKey);
+  const sdt = String((data && data.sdt) || '').trim();
   if (!sdt) return jsonOut({ ok: false, msg: 'Thiếu sdt' });
-  const sheet = getOrCreate('TaiKhoan', ['sdt','hoten','lop','matkhau','ngayDK','lpTotal','diemGame','loaiTK','trialExpiry','mienVideo','tracNghiemVideo','mienLuyenTap']);
+
+  if (!isAdmin) {
+    let authSdt = null;
+    try {
+      authSdt = verifyUserToken(data && (data.token || data.authToken));
+    } catch (err) {
+      return jsonOut({ ok: false, msg: 'Unauthorized' });
+    }
+    if (!authSdt || !sameTaiKhoan(authSdt, sdt)) {
+      return jsonOut({ ok: false, msg: 'Unauthorized' });
+    }
+  }
+
+  const sheet = getOrCreate('TaiKhoan', ['sdt','hoten','lop','matkhau','ngayDK','lpTotal','diemGame','loaiTK','trialExpiry','mienVideo','tracNghiemVideo','mienLuyenTap','soDienThoai']);
   const rows  = sheet.getDataRange().getValues();
   for (let i = 1; i < rows.length; i++) {
     if (sameTaiKhoan(rows[i][0], sdt)) {
-      if (data.lop) {
+      const prevLop   = String(rows[i][2] || '').trim();
+      const prevPhone = dispSdt(rows[i][12] || '');
+      let nextHoten   = String(rows[i][1] || '').trim();
+      let nextLop     = prevLop;
+      let nextPhone   = prevPhone;
+
+      if (data.hoten !== undefined && String(data.hoten).trim()) {
+        nextHoten = String(data.hoten).trim();
+        sheet.getRange(i + 1, 2).setValue(nextHoten);
+      }
+      if (data.lop !== undefined && String(data.lop).trim()) {
+        nextLop = String(data.lop).trim();
         const lopCell = sheet.getRange(i + 1, 3);
         lopCell.setNumberFormat('@');
-        lopCell.setValue(String(data.lop));
+        lopCell.setValue(nextLop);
       }
-      if (data.mienVideo !== undefined) sheet.getRange(i + 1, 10).setValue(!!data.mienVideo);
-      if (data.tracNghiemVideo !== undefined) sheet.getRange(i + 1, 11).setValue(!!data.tracNghiemVideo);
-      if (data.mienLuyenTap !== undefined) sheet.getRange(i + 1, 12).setValue(!!data.mienLuyenTap);
-      if (data.hoten) sheet.getRange(i + 1, 2).setValue(String(data.hoten));
-      return jsonOut({ ok: true, msg: 'Đã cập nhật thông tin.' });
+      const rawPhoneInput = (data.soDienThoai !== undefined) ? data.soDienThoai : data.phone;
+      if (rawPhoneInput !== undefined && String(rawPhoneInput).trim() !== '') {
+        const cleanPhone = normalizeContactPhone_(rawPhoneInput);
+        if (!cleanPhone) {
+          return jsonOut({ ok: false, msg: 'Số điện thoại không hợp lệ (cần 9–11 chữ số).' });
+        }
+        ensureTaiKhoanPhoneHeader_(sheet);
+        nextPhone = cleanPhone;
+        const phoneCell = sheet.getRange(i + 1, 13);
+        phoneCell.setNumberFormat('@');
+        phoneCell.setValue(cleanPhone);
+      }
+
+      if (isAdmin) {
+        if (data.mienVideo !== undefined) sheet.getRange(i + 1, 10).setValue(!!data.mienVideo);
+        if (data.tracNghiemVideo !== undefined) sheet.getRange(i + 1, 11).setValue(!!data.tracNghiemVideo);
+        if (data.mienLuyenTap !== undefined) sheet.getRange(i + 1, 12).setValue(!!data.mienLuyenTap);
+      }
+
+      if (!isAdmin && ((prevLop === 'Google' && nextLop && nextLop !== 'Google') || (!prevPhone && nextPhone))) {
+        notifyTelegramAdmin(
+          '✅ HỌC SINH GOOGLE HOÀN TẤT HỒ SƠ\n' +
+          'Họ tên: ' + nextHoten + '\n' +
+          'Lớp: ' + nextLop + '\n' +
+          (nextPhone ? ('SĐT: ' + nextPhone + '\nZalo: https://zalo.me/' + nextPhone + '\n') : '') +
+          'Email: ' + String(rows[i][0] || '')
+        );
+      }
+
+      return jsonOut({
+        ok: true,
+        msg: 'Đã cập nhật thông tin.',
+        user: {
+          sdt: rows[i][0],
+          hoten: nextHoten,
+          lop: nextLop,
+          soDienThoai: nextPhone,
+          phone: nextPhone
+        }
+      });
     }
   }
   return jsonOut({ ok: false, msg: 'Không tìm thấy học sinh.' });
